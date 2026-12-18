@@ -77,8 +77,6 @@ import com.example.presentation.dashboard.DashboardPresenter
 import com.example.presentation.dashboard.DashboardScreen
 import com.example.presentation.home.HomePresenter
 import com.example.presentation.home.HomeScreen
-import com.example.presentation.player.PlayerPresenter
-import com.example.presentation.player.PlayerScreen
 import com.example.ui.theme.AccentGreenActive
 import com.example.ui.theme.YouTubeRed
 import kotlinx.coroutines.launch
@@ -141,10 +139,6 @@ fun MainAppScaffold(
             youTubeRepository = container.youTubeRepository,
             apiKeyRepository = container.apiKeyRepository
         )
-    }
-
-    val playerPresenter = remember {
-        PlayerPresenter()
     }
 
     // -------------------------------------------------------------------------------------
@@ -328,9 +322,6 @@ fun MainAppScaffold(
                     channelQuery = dest.query,
                     presenter = dashboardPresenter,
                     onNavigateBack = { currentDestination = AppDestination.Home },
-                    onNavigateToPlayer = { vId, title ->
-                        currentDestination = AppDestination.Player(vId, title)
-                    },
                     onNavigateToApiKeys = { currentDestination = AppDestination.ApiKeys }
                 )
             }
@@ -359,22 +350,6 @@ fun MainAppScaffold(
                         modifier = Modifier.padding(padding)
                     )
                 }
-            }
-
-            is AppDestination.Player -> {
-                PlayerScreen(
-                    videoId = dest.videoId,
-                    videoTitle = dest.title,
-                    presenter = playerPresenter,
-                    onNavigateBack = {
-                        val active = lastActiveChannelQuery
-                        if (active != null) {
-                            currentDestination = AppDestination.Dashboard(active)
-                        } else {
-                            currentDestination = AppDestination.Home
-                        }
-                    }
-                )
             }
 
             is AppDestination.About -> {

@@ -111,10 +111,10 @@ class DashboardPresenter(
     }
 
     /**
-     * ▶️ Clic sur "Lire" : Ouvre le lecteur officiel Mini-YouTube intégré
+     * ▶️ Clic sur "Lire" ou sur la carte vidéo : Ouvre directement dans l'application YouTube
      */
-    override fun onVideoPlayClicked(video: VideoItem) {
-        view?.openPlayerScreen(video.videoId, video.title)
+     override fun onVideoPlayClicked(video: VideoItem) {
+        view?.openExternalYouTubeApp(video.videoId)
     }
 
     /**

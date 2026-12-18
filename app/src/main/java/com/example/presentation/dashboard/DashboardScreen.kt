@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -76,9 +78,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -109,7 +114,7 @@ import com.example.util.NumberFormatUtils
  *      1. 🔥 Plus vues
  *      2. 💬 Plus commentées
  *      3. ⏱️ Plus longues (grâce à l'analyse de la durée ISO-8601 ex: "PT1H20M")
- *    - Cliquer sur une vidéo ouvre directement le lecteur vidéo officiel YouTube intégré !
+ *    - Cliquer sur une vidéo ouvre directement l'application officielle YouTube !
  * 
  * 2. COMMENT FONCTIONNE LE CACHE HORS-LIGNE (0 QUOTA) ?
  *    - Lorsque l'utilisateur consulte une chaîne déjà dans l'historique, les données sont
@@ -122,7 +127,6 @@ fun DashboardScreen(
     channelQuery: String,
     presenter: DashboardPresenter,
     onNavigateBack: () -> Unit,
-    onNavigateToPlayer: (videoId: String, title: String) -> Unit,
     onNavigateToApiKeys: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -157,13 +161,13 @@ fun DashboardScreen(
                 errorMessage = errorMsg
             }
 
-            override fun openPlayerScreen(videoId: String, title: String) {
-                onNavigateToPlayer(videoId, title)
-            }
-
             override fun openExternalYouTubeApp(videoId: String) {
-                val appIntent = Intent(Intent.ACTION_VIEW, Uri.parse("vnd.youtube:$videoId"))
-                val webIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$videoId"))
+                val appIntent = Intent(Intent.ACTION_VIEW, Uri.parse("vnd.youtube:$videoId")).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                }
+                val webIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$videoId")).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                }
                 try {
                     context.startActivity(appIntent)
                 } catch (e: Exception) {
@@ -309,8 +313,8 @@ private fun DashboardContentView(
 
     val displayedVideos = when (selectedTop5Type) {
         Top5RankingType.VIEWS -> analysis.top5Videos
-        Top5RankingType.COMMENTS -> analysis.top5MostCommentedVideos.ifEmpty { analysis.top5Videos }
-        Top5RankingType.LONGEST -> analysis.top5LongestVideos.ifEmpty { analysis.top5Videos }
+        Top5RankingType.COMMENTS -> analysis.top5MostCommentedVideos
+        Top5RankingType.LONGEST -> analysis.top5LongestVideos
     }
 
     LazyColumn(
@@ -354,12 +358,10 @@ private fun DashboardContentView(
                     .fillMaxWidth()
                     .padding(top = 4.dp)
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(horizontal = 4.dp)
                 ) {
                     Text(
                         text = selectedTop5Type.title,
@@ -377,12 +379,14 @@ private fun DashboardContentView(
 
                 Spacer(modifier = Modifier.height(8.dp))
 
-                // Sélecteur dynamique de classement
+                // Sélecteur dynamique de classement (défilable horizontalement sur petit écran)
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Top5RankingType.values().forEach { rankingType ->
+                    Top5RankingType.entries.forEach { rankingType ->
                         val isSelected = selectedTop5Type == rankingType
                         FilterChip(
                             selected = isSelected,
@@ -391,14 +395,17 @@ private fun DashboardContentView(
                                 Text(
                                     text = rankingType.chipLabel,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    fontSize = 12.sp
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                                 selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
                             ),
-                            shape = RoundedCornerShape(12.dp)
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.testTag("chip_top5_${rankingType.name.lowercase()}")
                         )
                     }
                 }
@@ -407,6 +414,11 @@ private fun DashboardContentView(
 
         if (displayedVideos.isEmpty()) {
             item {
+                val emptyText = when (selectedTop5Type) {
+                    Top5RankingType.VIEWS -> "Aucune vidéo publique trouvée pour cette chaîne."
+                    Top5RankingType.COMMENTS -> "Aucune vidéo avec des commentaires publics n'a été trouvée sur les vidéos analysées."
+                    Top5RankingType.LONGEST -> "Aucune vidéo avec une durée disponible n'a été trouvée."
+                }
                 Card(
                     shape = RoundedCornerShape(20.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -416,7 +428,7 @@ private fun DashboardContentView(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "Aucune vidéo publique trouvée pour cette chaîne.",
+                        text = emptyText,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(20.dp),
@@ -934,51 +946,56 @@ private fun PolishTop5VideoCard(
                             text = "${NumberFormatUtils.formatCompactNumber(video.viewCount)} vues • ${NumberFormatUtils.formatIsoDate(video.publishedAt)}",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = YouTubeRed
+                            color = YouTubeRed,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     Top5RankingType.COMMENTS -> {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = "${NumberFormatUtils.formatCompactNumber(video.commentCount)} commentaires",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            Text(
-                                text = " • ${NumberFormatUtils.formatCompactNumber(video.viewCount)} vues",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                        val primaryColor = MaterialTheme.colorScheme.primary
+                        val secondaryColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        Text(
+                            text = buildAnnotatedString {
+                                withStyle(SpanStyle(color = primaryColor, fontWeight = FontWeight.Bold)) {
+                                    append("${NumberFormatUtils.formatCompactNumber(video.commentCount)} com.")
+                                }
+                                withStyle(SpanStyle(color = secondaryColor, fontWeight = FontWeight.Normal)) {
+                                    append(" • ${NumberFormatUtils.formatCompactNumber(video.viewCount)} vues")
+                                }
+                            },
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                     Top5RankingType.LONGEST -> {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = "⏱️ ${video.formattedDuration}",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            Text(
-                                text = " • ${NumberFormatUtils.formatCompactNumber(video.viewCount)} vues",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                        val primaryColor = MaterialTheme.colorScheme.primary
+                        val secondaryColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        Text(
+                            text = buildAnnotatedString {
+                                withStyle(SpanStyle(color = primaryColor, fontWeight = FontWeight.Bold)) {
+                                    append("⏱️ ${video.formattedDuration}")
+                                }
+                                withStyle(SpanStyle(color = secondaryColor, fontWeight = FontWeight.Normal)) {
+                                    append(" • ${NumberFormatUtils.formatCompactNumber(video.viewCount)} vues")
+                                }
+                            },
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.width(4.dp))
 
             IconButton(
-                onClick = onPlay,
-                modifier = Modifier.size(36.dp)
+                onClick = onPlay
             ) {
                 Icon(
                     imageVector = Icons.Default.PlayArrow,
-                    contentDescription = "Lire la vidéo",
+                    contentDescription = "Lire la vidéo sur YouTube",
                     tint = YouTubeRed,
                     modifier = Modifier.size(22.dp)
                 )

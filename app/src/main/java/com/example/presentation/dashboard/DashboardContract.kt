@@ -14,7 +14,6 @@ interface DashboardContract {
         fun showQuotaFallback(errorMessage: String)
         fun showInvalidApiKeyFallback(errorMessage: String)
         fun showChannelNotFoundState(errorMessage: String)
-        fun openPlayerScreen(videoId: String, title: String)
         fun openExternalYouTubeApp(videoId: String)
     }
 

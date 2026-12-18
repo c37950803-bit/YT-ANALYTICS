@@ -185,45 +185,63 @@ class YouTubeRepositoryImpl(
                 cachedAtTimestamp = System.currentTimeMillis()
             )
 
-            // Appel Réseau 2 : Récupération des vidéos récentes
+            // Appel Réseau 2 : Récupération paginée des vidéos (jusqu'à 200 vidéos récentes, coût très faible : 1 unité/page)
             var processedVideos: List<VideoItem> = emptyList()
 
             if (!uploadsPlaylistId.isNullOrBlank()) {
-                val playlistResponse = tryWithRetry {
-                    apiService.getPlaylistItems(
-                        playlistId = uploadsPlaylistId,
-                        maxResults = 50,
-                        apiKey = key
-                    )
-                }
+                val collectedVideoIds = LinkedHashSet<String>()
+                var nextPageToken: String? = null
+                val maxPages = 4
+                var currentPage = 0
 
-                if (playlistResponse != null && playlistResponse.isSuccessful) {
-                    val playlistItems = playlistResponse.body()?.items ?: emptyList()
-                    val videoIds = playlistItems.mapNotNull {
+                do {
+                    val playlistResponse = tryWithRetry {
+                        apiService.getPlaylistItems(
+                            playlistId = uploadsPlaylistId,
+                            maxResults = 50,
+                            pageToken = nextPageToken,
+                            apiKey = key
+                        )
+                    }
+
+                    if (playlistResponse == null || !playlistResponse.isSuccessful) {
+                        break
+                    }
+
+                    val body = playlistResponse.body()
+                    val playlistItems = body?.items ?: emptyList()
+                    playlistItems.mapNotNull {
                         it.contentDetails?.videoId ?: it.snippet?.resourceId?.videoId
                     }.filter { it.isNotBlank() }
+                        .forEach { collectedVideoIds.add(it) }
 
-                    if (videoIds.isNotEmpty()) {
-                        // Appel Réseau 3 : Statistiques détaillées des vidéos
-                        val idsParam = videoIds.joinToString(",")
+                    nextPageToken = body?.nextPageToken
+                    currentPage++
+                } while (!nextPageToken.isNullOrBlank() && currentPage < maxPages)
+
+                if (collectedVideoIds.isNotEmpty()) {
+                    // Appel Réseau 3 : Statistiques détaillées des vidéos (par lots de 50 max exigé par l'API YouTube)
+                    val allVideoDtos = mutableListOf<YouTubeVideoItemDto>()
+                    collectedVideoIds.chunked(50).forEach { chunk ->
                         val videosDetailsResponse = tryWithRetry {
                             apiService.getVideosDetails(
-                                videoIds = idsParam,
+                                videoIds = chunk.joinToString(","),
                                 apiKey = key
                             )
                         }
-
                         if (videosDetailsResponse != null && videosDetailsResponse.isSuccessful) {
-                            val videoDetailsList = videosDetailsResponse.body()?.items ?: emptyList()
-                            processedVideos = mapToVideoItems(videoDetailsList, channelId)
+                            allVideoDtos.addAll(videosDetailsResponse.body()?.items ?: emptyList())
                         }
                     }
+                    processedVideos = mapToVideoItems(allVideoDtos, channelId)
                 }
             }
 
             // Calcul des champions et des différents classements Top 5
             val mostViewedVideo = processedVideos.maxByOrNull { it.viewCount }
-            val mostCommentedVideo = processedVideos.maxByOrNull { it.commentCount }
+            val mostCommentedVideo = processedVideos
+                .filter { it.commentCount > 0L }
+                .maxByOrNull { it.commentCount }
 
             // 1. Top 5 par nombre de vues
             val top5Videos = processedVideos
@@ -231,14 +249,16 @@ class YouTubeRepositoryImpl(
                 .take(5)
                 .mapIndexed { index, video -> video.copy(rank = index + 1, isTop5 = true) }
 
-            // 2. Top 5 par nombre de commentaires
+            // 2. Top 5 par nombre de commentaires (uniquement celles avec des commentaires publics > 0)
             val top5MostCommentedVideos = processedVideos
+                .filter { it.commentCount > 0L }
                 .sortedByDescending { it.commentCount }
                 .take(5)
                 .mapIndexed { index, video -> video.copy(rank = index + 1) }
 
-            // 3. Top 5 des vidéos les plus longues (par durée en secondes)
+            // 3. Top 5 des vidéos les plus longues (uniquement celles avec une durée valide > 0)
             val top5LongestVideos = processedVideos
+                .filter { it.durationSeconds > 0L }
                 .sortedByDescending { it.durationSeconds }
                 .take(5)
                 .mapIndexed { index, video -> video.copy(rank = index + 1) }
@@ -248,7 +268,7 @@ class YouTubeRepositoryImpl(
                 video.copy(
                     isTop5 = top5Ids.contains(video.videoId),
                     isMostViewed = video.videoId == mostViewedVideo?.videoId,
-                    isMostCommented = video.videoId == mostCommentedVideo?.videoId
+                    isMostCommented = mostCommentedVideo != null && video.videoId == mostCommentedVideo.videoId
                 )
             }
 
@@ -394,14 +414,16 @@ class YouTubeRepositoryImpl(
             videos.sortedByDescending { it.viewCount }.take(5)
         }.mapIndexed { index, item -> item.copy(rank = index + 1) }
 
-        // 2. Top 5 par Commentaires
+        // 2. Top 5 par Commentaires (uniquement celles avec des commentaires publics > 0)
         val top5Commented = videos
+            .filter { it.commentCount > 0L }
             .sortedByDescending { it.commentCount }
             .take(5)
             .mapIndexed { index, item -> item.copy(rank = index + 1) }
 
-        // 3. Top 5 par Durée (les plus longues)
+        // 3. Top 5 par Durée (uniquement celles avec une durée valide > 0)
         val top5Longest = videos
+            .filter { it.durationSeconds > 0L }
             .sortedByDescending { it.durationSeconds }
             .take(5)
             .mapIndexed { index, item -> item.copy(rank = index + 1) }
@@ -409,8 +431,8 @@ class YouTubeRepositoryImpl(
         val mostViewed = videos.firstOrNull { it.isMostViewed }
             ?: videos.maxByOrNull { it.viewCount }
 
-        val mostCommented = videos.firstOrNull { it.isMostCommented }
-            ?: videos.maxByOrNull { it.commentCount }
+        val mostCommented = videos.filter { it.commentCount > 0L }.firstOrNull { it.isMostCommented }
+            ?: videos.filter { it.commentCount > 0L }.maxByOrNull { it.commentCount }
 
         return DashboardAnalysis(
             channel = channel,
